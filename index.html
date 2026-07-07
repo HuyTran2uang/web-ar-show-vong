@@ -1,0 +1,220 @@
+<html>
+
+<head>
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <script type="importmap">
+    {
+      "imports": {
+	"three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+	"three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/",
+	"mindar-image-three":"https://cdn.jsdelivr.net/npm/mind-ar@1.2.5/dist/mindar-image-three.prod.js"
+      }
+    }
+    </script>
+    <script type="module">
+        import * as THREE from 'three';
+        import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+        import { MindARThree } from 'mindar-image-three';
+
+        const mindarThree = new MindARThree({
+            container: document.querySelector("#container"),
+            imageTargetSrc: "./targets.mind"
+        });
+
+        const { renderer, scene, camera } = mindarThree;
+        const loader = new GLTFLoader();
+
+        const anchor1 = mindarThree.addAnchor(0);
+        const anchor2 = mindarThree.addAnchor(1);
+
+        const model1 = new THREE.Group();
+        const model2 = new THREE.Group();
+        model1.visible = false;
+        model2.visible = false;
+        anchor1.group.add(model1);
+        anchor2.group.add(model2);
+
+        const audio1 = new Audio("./VongTram1/AmThanhVongTram1.mp3");
+        const audio2 = new Audio("./VongTram2/AmThanhVongTram2.mp3");
+        audio1.loop = false;
+        audio2.loop = false;
+
+        const buyButton = document.querySelector("#buyButton");
+        const updateBuyButtonVisibility = () => {
+            buyButton.style.display = (model1.visible || model2.visible) ? "block" : "none";
+        };
+        updateBuyButtonVisibility();
+
+        const makeUnlitMaterials = (object) => {
+            object.traverse((child) => {
+                if (child.isMesh && child.material) {
+                    const material = child.material;
+                    if (Array.isArray(material)) {
+                        child.material = material.map((mat) => {
+                            const basic = new THREE.MeshBasicMaterial();
+                            if (mat.map) basic.map = mat.map;
+                            if (mat.color) basic.color.copy(mat.color);
+                            if (mat.opacity !== undefined) basic.opacity = mat.opacity;
+                            basic.transparent = mat.transparent;
+                            return basic;
+                        });
+                    } else {
+                        const basic = new THREE.MeshBasicMaterial();
+                        if (material.map) basic.map = material.map;
+                        if (material.color) basic.color.copy(material.color);
+                        if (material.opacity !== undefined) basic.opacity = material.opacity;
+                        basic.transparent = material.transparent;
+                        child.material = basic;
+                    }
+                }
+            });
+        };
+
+        loader.load("./VongTram1/VongTram1.glb", (gltf) => {
+            gltf.scene.scale.set(10, 10, 10);
+            makeUnlitMaterials(gltf.scene);
+            model1.add(gltf.scene);
+        });
+        loader.load("./VongTram2/VongTram2.glb", (gltf) => {
+            gltf.scene.scale.set(10, 10, 10);
+            makeUnlitMaterials(gltf.scene);
+            model2.add(gltf.scene);
+        });
+
+        anchor1.onTargetFound = () => {
+            model1.visible = true;
+            audio1.currentTime = 0;
+            audio1.play().catch(() => { });
+            updateBuyButtonVisibility();
+        };
+        anchor1.onTargetLost = () => {
+            model1.visible = false;
+            audio1.pause();
+            audio1.currentTime = 0;
+            updateBuyButtonVisibility();
+        };
+
+        anchor2.onTargetFound = () => {
+            model2.visible = true;
+            audio2.currentTime = 0;
+            audio2.play().catch(() => { });
+            updateBuyButtonVisibility();
+        };
+        anchor2.onTargetLost = () => {
+            model2.visible = false;
+            audio2.pause();
+            audio2.currentTime = 0;
+            updateBuyButtonVisibility();
+        };
+
+        const ambientLight = new THREE.HemisphereLight(0xffffff, 0x444444, 1);
+        scene.add(ambientLight);
+
+        const smoothStrength = 0.65;
+        const smoothPosition = new THREE.Vector3();
+        const smoothQuaternion = new THREE.Quaternion();
+
+        const smoothAnchorGroup = (group) => {
+            if (!group.visible) return;
+            group.getWorldPosition(smoothPosition);
+            group.getWorldQuaternion(smoothQuaternion);
+            group.position.lerp(smoothPosition, smoothStrength);
+            group.quaternion.slerp(smoothQuaternion, smoothStrength);
+        };
+
+        const start = async () => {
+            await mindarThree.start();
+            renderer.setAnimationLoop(() => {
+                smoothAnchorGroup(anchor1.group);
+                smoothAnchorGroup(anchor2.group);
+                renderer.render(scene, camera);
+            });
+        };
+
+        start();
+
+        const dragState = {
+            activeModel: null,
+            isDragging: false,
+            startX: 0,
+            startRotationY: 0,
+        };
+
+        const updateActiveModel = () => {
+            dragState.activeModel = model1.visible ? model1 : model2.visible ? model2 : null;
+        };
+
+        const container = document.querySelector("#container");
+        container.addEventListener("pointerdown", (event) => {
+            updateActiveModel();
+            if (!dragState.activeModel) return;
+            dragState.isDragging = true;
+            dragState.startX = event.clientX;
+            dragState.startRotationY = dragState.activeModel.rotation.y;
+            container.setPointerCapture(event.pointerId);
+        });
+
+        container.addEventListener("pointermove", (event) => {
+            if (!dragState.isDragging || !dragState.activeModel) return;
+            const deltaX = event.clientX - dragState.startX;
+            dragState.activeModel.rotation.y = dragState.startRotationY + deltaX * 0.01;
+        });
+
+        const stopDrag = (event) => {
+            if (!dragState.isDragging) return;
+            dragState.isDragging = false;
+            if (event.pointerId) {
+                container.releasePointerCapture(event.pointerId);
+            }
+        };
+
+        container.addEventListener("pointerup", stopDrag);
+        container.addEventListener("pointercancel", stopDrag);
+
+        buyButton.addEventListener("click", () => {
+            window.open("https://www.facebook.com/share/1CNimqaTmb/", "_blank");
+        });
+    </script>
+    <style>
+        body {
+            margin: 0;
+        }
+
+        #container {
+            width: 100vw;
+            height: 100vh;
+            position: relative;
+            overflow: hidden;
+            touch-action: none;
+        }
+
+        #buyButton {
+            display: none;
+            position: fixed;
+            left: 50%;
+            bottom: 33%;
+            transform: translateX(-50%);
+            z-index: 2;
+            padding: 12px 20px;
+            font-size: 16px;
+            background: #ff0000;
+            color: #ffffff;
+            border: none;
+            border-radius: 6px;
+            cursor: pointer;
+            box-shadow: 0 4px 12px rgba(0, 0, 0, 0.25);
+        }
+
+        #buyButton:hover {
+            background: #cc0000;
+        }
+    </style>
+</head>
+
+<body>
+    <button id="buyButton">同意购买</button>
+    <div id="container">
+    </div>
+</body>
+
+</html>
